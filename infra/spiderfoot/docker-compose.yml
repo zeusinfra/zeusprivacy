@@ -1,0 +1,27 @@
+services:
+  spiderfoot:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: zeus/spiderfoot:4.0-local
+    container_name: zeus-spiderfoot
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:5001:5001"
+    environment:
+      SPIDERFOOT_DATA: /var/lib/spiderfoot
+    volumes:
+      - spiderfoot_data:/var/lib/spiderfoot
+    security_opt:
+      - no-new-privileges:true
+    cap_drop:
+      - ALL
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request; urllib.request.urlopen('http://127.0.0.1:5001/', timeout=5)"]
+      interval: 30s
+      timeout: 8s
+      retries: 5
+      start_period: 50s
+
+volumes:
+  spiderfoot_data:

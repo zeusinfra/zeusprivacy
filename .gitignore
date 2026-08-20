@@ -1,0 +1,26 @@
+.venv/
+node_modules/
+frontend/dist/
+__pycache__/
+*.pyc
+.env
+.env.*
+!/.env.example
+data/database/*.db
+data/backups/*
+data/logs/*
+data/images/*
+data/evidence/*
+data/exports/*
+data/reports/*
+*.zip
+.DS_Store
+frontend/.vite/
+*.tsbuildinfo
+.pytest_cache/
+
+# Dependências comuns não são versionadas; os ativos web distribuídos pelo
+# código-fonte oficial do SpiderFoot permanecem necessários à interface local.
+!infra/spiderfoot/spiderfoot/spiderfoot/static/node_modules/
+!infra/spiderfoot/spiderfoot/spiderfoot/static/node_modules/**
+infra/spiderfoot/spiderfoot/test/

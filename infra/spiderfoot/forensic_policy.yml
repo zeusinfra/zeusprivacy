@@ -1,0 +1,38 @@
+version: 1
+execution:
+  bind_address: 127.0.0.1
+  timeout_seconds: 180
+  max_parallel_jobs: 1
+  human_review_required: true
+  candidate_status: REQUIRES_REVIEW
+allowed_input_types:
+  - EMAILADDR
+  - INTERNET_NAME
+  - DOMAIN_NAME
+  - USERNAME
+  - PHONE_NUMBER
+blocked_capabilities:
+  - credential_submission
+  - login_automation
+  - captcha_bypass
+  - two_factor_bypass
+  - proxy_rotation
+  - tor_routing
+  - dark_web_search
+  - active_network_scanning
+  - exploit_execution
+source_policy:
+  mode: explicit_allowlist
+  require_public_or_official_api: true
+  retain_raw_evidence: false
+  retain_metadata_only: true
+evidence:
+  hash_algorithm: sha256
+  include_source_url: true
+  include_observed_at: true
+  include_module_name: true
+  include_confidence_explanation: true
+opencti:
+  mode: future_connector
+  import_format: stix_2_1
+  enabled: false
