@@ -80,3 +80,35 @@ def test_image_search_requires_consent_and_keeps_manual_sources(monkeypatch):
 
         deleted = client.delete(f"/api/clients/{client_id}")
         assert deleted.status_code == 200
+
+
+def test_faceseek_requires_external_transfer_confirmation_and_public_url(monkeypatch):
+    async def fake_faceseek(image_url, *args, **kwargs):
+        assert image_url == "https://public.example/reference.jpg"
+        return [ImageSearchHit("https://public.example/match", "Candidato FaceSeek", "Candidato técnico", 0.6, "FACESEEK_CANDIDATE")]
+
+    monkeypatch.setattr("app.main.search_faceseek_public_url", fake_faceseek)
+    with TestClient(app) as client:
+        created = client.post("/api/clients", json={"name": "Busca externa autorizada", "notes": "fixture"})
+        client_id = created.json()["id"]
+        uploaded = client.post(
+            f"/api/clients/{client_id}/image-assets",
+            files={"file": ("reference.jpg", _image_bytes(), "image/jpeg")},
+            data={"consent_confirmed": "true", "corpus_role": "REFERENCE", "source_url": "https://public.example/reference.jpg"},
+        )
+        assert uploaded.status_code == 201
+        sources = client.get("/api/sources").json()
+        faceseek = next(item for item in sources if item["slug"] == "faceseek-face-search")
+
+        blocked = client.post(f"/api/image-assets/{uploaded.json()['id']}/search", json={"source_ids": [faceseek["id"]], "confirm_public_search": True})
+        assert blocked.status_code == 400
+
+        searched = client.post(
+            f"/api/image-assets/{uploaded.json()['id']}/search",
+            json={"source_ids": [faceseek["id"]], "confirm_public_search": True, "confirm_external_biometric_transfer": True},
+        )
+        assert searched.status_code == 201
+        assert searched.json()["findings_count"] == 1
+        findings = client.get(f"/api/image-assets/{uploaded.json()['id']}/findings").json()
+        assert findings[0]["status"] == "REQUIRES_REVIEW"
+        assert findings[0]["review_decision"] is None

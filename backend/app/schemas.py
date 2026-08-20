@@ -173,6 +173,7 @@ class ImageAssetOut(BaseModel):
 class ImageSearchCreate(BaseModel):
     source_ids: list[int] = []
     confirm_public_search: bool = False
+    confirm_external_biometric_transfer: bool = False
 
 
 class ImageSearchRunOut(BaseModel):

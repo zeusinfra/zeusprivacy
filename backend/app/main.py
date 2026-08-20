@@ -22,7 +22,7 @@ from .schemas import CandidateReviewUpdate, CaseCreate, CaseStatusUpdate, Client
 from .scanners.http_search import ConfiguredHttpSearchConnector
 from .connectors.hibp import HIBPApiError, HIBPConfigurationError, check_email_breach
 from .connectors.public_apis import OfficialApiConfigurationError, OfficialApiError, search_github, search_reddit, search_x, search_youtube
-from .connectors.image_search import ImageSearchConfigurationError, ImageSearchHit, search_google_vision
+from .connectors.image_search import ImageSearchConfigurationError, ImageSearchHit, search_faceseek_public_url, search_google_vision
 from .source_catalog import seed_sources
 from .engines.evidence import sha256_file, write_evidence
 from .engines.graph import build_identity_graph
@@ -615,11 +615,16 @@ async def search_image_asset(asset_id: int, payload: ImageSearchCreate, db: Sess
     if not payload.confirm_public_search:
         raise HTTPException(400, "Confirmação explícita necessária antes de consultar fontes externas")
     available = db.scalars(select(Source).where(Source.enabled == True)).all()
-    sources = [source for source in available if source.slug in {"google-cloud-vision-web", "google-lens", "pimeyes", "clientsosint"}]
+    sources = [source for source in available if source.slug in {"google-cloud-vision-web", "google-lens", "pimeyes", "clientsosint", "faceseek-face-search"}]
     if payload.source_ids:
         sources = [source for source in sources if source.id in payload.source_ids]
     if not sources:
         raise HTTPException(400, "Selecione pelo menos uma fonte de imagem")
+    faceseek_selected = any(source.slug == "faceseek-face-search" for source in sources)
+    if faceseek_selected and not payload.confirm_external_biometric_transfer:
+        raise HTTPException(400, "Confirme explicitamente o envio da URL pública da imagem ao FaceSeek, um provedor externo de busca facial")
+    if faceseek_selected and not asset.source_url:
+        raise HTTPException(400, "FaceSeek aceita somente imagem com URL HTTPS pública autorizada; imagens locais não são transferidas ao provedor")
     try:
         image_bytes = Path(asset.stored_path).read_bytes()
     except OSError as error:
@@ -635,6 +640,9 @@ async def search_image_asset(asset_id: int, payload: ImageSearchCreate, db: Sess
         try:
             if source.slug == "google-cloud-vision-web":
                 hits = await search_google_vision(image_bytes, os.getenv("GOOGLE_VISION_API_KEY", ""), os.getenv("GOOGLE_VISION_ACCESS_TOKEN", ""))
+            elif source.slug == "faceseek-face-search":
+                hits = await search_faceseek_public_url(asset.source_url or "", os.getenv("FACESEEK_API_KEY", ""), os.getenv("FACESEEK_API_HOST", ""))
+                log(db, "FACESEEK_PUBLIC_URL_SEARCH", "image_search_run", run.id, "Consulta externa confirmada para URL pública autorizada; resultados mantidos em revisão")
             else:
                 run.status = "MANUAL_REQUIRED"
                 error_message = "Fonte sem API oficial validada; execute o procedimento manual no site oficial."

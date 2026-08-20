@@ -71,7 +71,7 @@ export const api = {
     return request(`/clients/${clientId}/image-assets`, { method: "POST", body: form });
   },
   localImageMatches: (assetId: number, limit = 20) => request(`/image-assets/${assetId}/local-matches?limit=${limit}`),
-  searchImage: (assetId: number, sourceIds: number[], confirm = false) => request(`/image-assets/${assetId}/search`, { method: "POST", body: JSON.stringify({ source_ids: sourceIds, confirm_public_search: confirm }) }),
+  searchImage: (assetId: number, sourceIds: number[], confirm = false, confirmExternalBiometricTransfer = false) => request(`/image-assets/${assetId}/search`, { method: "POST", body: JSON.stringify({ source_ids: sourceIds, confirm_public_search: confirm, confirm_external_biometric_transfer: confirmExternalBiometricTransfer }) }),
   imageSearches: (assetId: number) => request(`/image-assets/${assetId}/searches`),
   imageFindings: (assetId: number) => request(`/image-assets/${assetId}/findings`),
 };
