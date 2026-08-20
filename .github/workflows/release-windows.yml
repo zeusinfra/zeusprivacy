@@ -1,0 +1,140 @@
+name: Pacote Windows assinado
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Tag de release para receber os ativos assinados
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+concurrency:
+  group: zeus-windows-release-${{ github.event.release.tag_name || inputs.tag }}
+  cancel-in-progress: false
+
+jobs:
+  package:
+    name: Validar, empacotar e assinar
+    runs-on: windows-latest
+    env:
+      RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
+      SIGNING_CERTIFICATE_PFX_BASE64: ${{ secrets.WINDOWS_SIGNING_CERTIFICATE_PFX_BASE64 }}
+      SIGNING_CERTIFICATE_PASSWORD: ${{ secrets.WINDOWS_SIGNING_CERTIFICATE_PASSWORD }}
+    steps:
+      - name: Checkout da tag publicada
+        uses: actions/checkout@v4
+        with:
+          ref: ${{ github.event.release.tag_name || inputs.tag }}
+
+      - name: Configurar Python
+        uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+
+      - name: Configurar Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
+          cache: npm
+          cache-dependency-path: frontend/package-lock.json
+
+      - name: Validar backend
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r backend/requirements.txt
+          python -m pytest -q backend/tests
+
+      - name: Validar e gerar build do frontend
+        shell: pwsh
+        working-directory: frontend
+        run: |
+          npm ci
+          npm test
+          npm run build
+
+      - name: Validar certificado de assinatura
+        shell: pwsh
+        run: |
+          if ([string]::IsNullOrWhiteSpace($env:SIGNING_CERTIFICATE_PFX_BASE64) -or [string]::IsNullOrWhiteSpace($env:SIGNING_CERTIFICATE_PASSWORD)) {
+            throw "Os segredos WINDOWS_SIGNING_CERTIFICATE_PFX_BASE64 e WINDOWS_SIGNING_CERTIFICATE_PASSWORD são obrigatórios para publicar um pacote assinado."
+          }
+          $pfxPath = Join-Path $env:RUNNER_TEMP "zeus-signing-certificate.pfx"
+          [System.IO.File]::WriteAllBytes($pfxPath, [Convert]::FromBase64String($env:SIGNING_CERTIFICATE_PFX_BASE64))
+          $password = ConvertTo-SecureString $env:SIGNING_CERTIFICATE_PASSWORD -AsPlainText -Force
+          $certificate = Import-PfxCertificate -FilePath $pfxPath -CertStoreLocation Cert:\CurrentUser\My -Password $password
+          if (-not $certificate.HasPrivateKey) { throw "O certificado de assinatura não contém chave privada." }
+          if ($certificate.EnhancedKeyUsageList.ObjectId.Value -notcontains "1.3.6.1.5.5.7.3.3") { throw "O certificado precisa possuir a finalidade Code Signing." }
+          "ZEUS_SIGNING_THUMBPRINT=$($certificate.Thumbprint)" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "ZEUS_PFX_PATH=$pfxPath" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Criar pacote e manifesto de integridade
+        shell: pwsh
+        run: |
+          $releaseDir = Join-Path $env:RUNNER_TEMP "zeus-release"
+          $stageRoot = Join-Path $releaseDir "stage"
+          $projectRoot = Join-Path $stageRoot "zeus-privacy"
+          $packageName = "ZEUS-Privacy-Intelligence-$($env:RELEASE_TAG)-windows.zip"
+          $packagePath = Join-Path $releaseDir $packageName
+          $manifestPath = Join-Path $releaseDir "$packageName.manifest.json"
+          New-Item -ItemType Directory -Force -Path $projectRoot | Out-Null
+          Copy-Item -Path "$env:GITHUB_WORKSPACE\*" -Destination $projectRoot -Recurse -Force
+          @(".git", ".venv", "data", "frontend\node_modules", "frontend\dist", "backend\.pytest_cache", "infra\spiderfoot\spiderfoot\test") | ForEach-Object {
+            $candidate = Join-Path $projectRoot $_
+            if (Test-Path $candidate) { Remove-Item -Recurse -Force $candidate }
+          }
+          Get-ChildItem -Path $projectRoot -Directory -Recurse -Force -Filter "__pycache__" | Remove-Item -Recurse -Force
+          Get-ChildItem -Path $projectRoot -File -Recurse -Force -Include ".env", "*.db", "*.pyc", "*.zip" | Remove-Item -Force
+          Compress-Archive -Path $projectRoot -DestinationPath $packagePath -CompressionLevel Optimal -Force
+          $sha256 = (Get-FileHash -Path $packagePath -Algorithm SHA256).Hash.ToLowerInvariant()
+          [ordered]@{
+            package = $packageName
+            release_tag = $env:RELEASE_TAG
+            sha256 = $sha256
+            algorithm = "SHA-256"
+            generated_utc = (Get-Date).ToUniversalTime().ToString("o")
+            source_commit = $env:GITHUB_SHA
+          } | ConvertTo-Json | Set-Content -Path $manifestPath -Encoding utf8
+          "ZEUS_RELEASE_DIR=$releaseDir" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "ZEUS_PACKAGE_PATH=$packagePath" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "ZEUS_MANIFEST_PATH=$manifestPath" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+          "ZEUS_SIGNATURE_PATH=$manifestPath.p7s" | Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Assinar o manifesto de integridade do pacote
+        shell: pwsh
+        run: |
+          $certificate = Get-Item "Cert:\CurrentUser\My\$env:ZEUS_SIGNING_THUMBPRINT"
+          $content = [System.IO.File]::ReadAllBytes($env:ZEUS_MANIFEST_PATH)
+          $cms = [System.Security.Cryptography.Pkcs.SignedCms]::new([System.Security.Cryptography.Pkcs.ContentInfo]::new($content), $true)
+          $signer = [System.Security.Cryptography.Pkcs.CmsSigner]::new($certificate)
+          $signer.IncludeOption = [System.Security.Cryptography.X509Certificates.X509IncludeOption]::EndCertOnly
+          $cms.ComputeSignature($signer)
+          [System.IO.File]::WriteAllBytes($env:ZEUS_SIGNATURE_PATH, $cms.Encode())
+          $verified = [System.Security.Cryptography.Pkcs.SignedCms]::new([System.Security.Cryptography.Pkcs.ContentInfo]::new($content), $true)
+          $verified.Decode([System.IO.File]::ReadAllBytes($env:ZEUS_SIGNATURE_PATH))
+          $verified.CheckSignature($true)
+
+      - name: Publicar ativos do release
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ github.event.release.tag_name || inputs.tag }}
+          files: |
+            ${{ env.ZEUS_PACKAGE_PATH }}
+            ${{ env.ZEUS_MANIFEST_PATH }}
+            ${{ env.ZEUS_SIGNATURE_PATH }}
+
+      - name: Guardar artefatos da execução
+        uses: actions/upload-artifact@v4
+        with:
+          name: zeus-windows-${{ github.event.release.tag_name || inputs.tag }}
+          path: |
+            ${{ env.ZEUS_PACKAGE_PATH }}
+            ${{ env.ZEUS_MANIFEST_PATH }}
+            ${{ env.ZEUS_SIGNATURE_PATH }}
+          if-no-files-found: error
+          retention-days: 30

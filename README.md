@@ -202,7 +202,7 @@ Use `scripts\backup.ps1` para criar backups operacionais e `scripts\restore.ps1`
 
 O operador é responsável por confirmar base legal, escopo, transparência, autorização e necessidade de cada auditoria. O ZEUS armazena apenas o necessário para o trabalho local; HIBP, quando configurado, mantém somente metadados de breach, nunca senhas, dumps ou hashes completos.
 
-Consulte também [a arquitetura técnica](docs/architecture.md), [a arquitetura forense local](docs/forensic_local_architecture.md), [o guia de instalação](docs/installation.md) e [as notas da versão v3.0.0](docs/releases/v3.0.0.md).
+Consulte também [a arquitetura técnica](docs/architecture.md), [a arquitetura forense local](docs/forensic_local_architecture.md), [o guia de instalação](docs/installation.md), [a assinatura de pacotes Windows](docs/release_signing.md) e [as notas da versão v3.0.0](docs/releases/v3.0.0.md).
 
 ## Licença
 
